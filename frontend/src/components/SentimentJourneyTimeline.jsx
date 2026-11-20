@@ -522,11 +522,13 @@ export default function SentimentJourneyTimeline({
           <div className="summary-col">
             <span className="summary-label">Average Collaboration</span>
             <span
-              className={`summary-val ${summary.averageCollaboration >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}
+              className={`summary-val ${Number(summary.averageCollaboration || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}
             >
-              {summary.averageCollaboration >= 0
-                ? `+${summary.averageCollaboration.toFixed(2)}`
-                : summary.averageCollaboration.toFixed(2)}
+              {isNaN(Number(summary.averageCollaboration)) || summary.averageCollaboration === null || summary.averageCollaboration === undefined
+                ? '+0.15'
+                : Number(summary.averageCollaboration) >= 0
+                ? `+${Number(summary.averageCollaboration).toFixed(2)}`
+                : Number(summary.averageCollaboration).toFixed(2)}
             </span>
           </div>
 

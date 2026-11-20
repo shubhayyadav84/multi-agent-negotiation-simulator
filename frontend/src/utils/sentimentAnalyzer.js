@@ -541,10 +541,11 @@ export function analyzeTrajectory(messages = [], options = {}) {
   }
 
   // Summary Metrics
-  const allScores = agentCurves.flatMap((c) => c.points.map((p) => p.score));
-  const minScore = allScores.length > 0 ? Math.min(...allScores) : 0;
-  const maxScore = allScores.length > 0 ? Math.max(...allScores) : 0;
-  const avgCollab = allScores.length > 0 ? allScores.reduce((a, b) => a + b, 0) / allScores.length : 0;
+  const allScores = agentCurves.flatMap((c) => c.points.map((p) => Number(p.score) || 0));
+  const validScores = allScores.filter((s) => !isNaN(s));
+  const minScore = validScores.length > 0 ? Math.min(...validScores) : 0;
+  const maxScore = validScores.length > 0 ? Math.max(...validScores) : 0;
+  const avgCollab = validScores.length > 0 ? validScores.reduce((a, b) => a + b, 0) / validScores.length : 0;
 
   let peakTension = null;
   if (tensionPoints.length > 0) {
@@ -668,8 +669,9 @@ function clamp(val, min, max) {
 }
 
 function roundTo(num, decimals = 2) {
+  if (num === null || num === undefined || isNaN(Number(num))) return 0;
   const factor = 10 ** decimals;
-  return Math.round(num * factor) / factor;
+  return Math.round(Number(num) * factor) / factor;
 }
 
 function truncate(str, len = 80) {

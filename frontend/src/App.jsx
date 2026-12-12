@@ -17,12 +17,14 @@ import PublicOnlyRoute from './components/PublicOnlyRoute';
 import { ScenarioProvider } from './context/ScenarioContext';
 import { AuthProvider } from './context/AuthContext';
 import { SettingsProvider } from './context/SettingsContext';
+import { ServiceHealthProvider } from './context/ServiceHealthContext';
 
 function App() {
   return (
     <AuthProvider>
-      <SettingsProvider>
-        <ScenarioProvider>
+      <ServiceHealthProvider>
+        <SettingsProvider>
+          <ScenarioProvider>
           <BrowserRouter>
             <Routes>
               {/* Public authentication routes */}
@@ -65,8 +67,9 @@ function App() {
               </Route>
             </Routes>
           </BrowserRouter>
-        </ScenarioProvider>
-      </SettingsProvider>
+          </ScenarioProvider>
+        </SettingsProvider>
+      </ServiceHealthProvider>
     </AuthProvider>
   );
 }

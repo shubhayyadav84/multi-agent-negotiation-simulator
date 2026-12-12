@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import { useSettings } from '../context/SettingsContext';
 import { useAuth } from '../context/AuthContext';
+import { useServiceHealth } from '../context/ServiceHealthContext';
 import {
   listSimulations,
   getSimulationState,
@@ -204,6 +205,8 @@ function HistoryReportsContent() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { t } = useSettings();
   const { currentUser } = useAuth();
+  const { isBackendReady } = useServiceHealth();
+  const prevBackendReadyRef = useRef(isBackendReady);
 
   const [simulations, setSimulations] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -312,6 +315,15 @@ function HistoryReportsContent() {
   useEffect(() => {
     fetchSimulations();
   }, [currentUser?.email, currentUser?.uid]);
+
+  // Auto-refresh History & Reports without page reload once Backend API wakes up
+  useEffect(() => {
+    const wasReady = prevBackendReadyRef.current;
+    prevBackendReadyRef.current = isBackendReady;
+    if (!wasReady && isBackendReady) {
+      fetchSimulations();
+    }
+  }, [isBackendReady]);
 
   // Sync simulationId from URL params or search params
   const targetId = simulationId || searchParams.get('id');

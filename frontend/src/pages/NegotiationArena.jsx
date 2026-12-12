@@ -38,6 +38,7 @@ import {
 import { useScenario } from '../context/ScenarioContext';
 import { useSettings } from '../context/SettingsContext';
 import { useAuth } from '../context/AuthContext';
+import { useServiceHealth, SERVICE_STATUS } from '../context/ServiceHealthContext';
 import { getScenarioById, SCENARIOS } from '../data/scenarios';
 import AgentFaceAvatar from '../components/AgentFaceAvatar';
 import SentimentJourneyTimeline from '../components/SentimentJourneyTimeline';
@@ -276,6 +277,13 @@ const NegotiationArena = () => {
   const { selectedScenarioId, selectedScenario, agentPersonalities } = useScenario();
   const { t } = useSettings();
   const { currentUser } = useAuth();
+  const {
+    backend: backendHealth,
+    ai: aiHealth,
+    isBackendReady,
+    waitForServices,
+    retryAll,
+  } = useServiceHealth();
 
   // Active scenario strictly locked to selection
   const currentScenarioId =
@@ -716,6 +724,11 @@ const NegotiationArena = () => {
     async function initArena() {
       setLoading(true);
       try {
+        // Ensure Backend API and AI Reasoning Service are awake before launching a live session
+        // (resolves immediately if already connected or unavailable, deduplicates in-flight probes)
+        await waitForServices({ backend: true, ai: true });
+        if (!isMounted) return;
+
         // ONLY restore session if returning from report via "Back to Negotiation Arena"
         const isFromReport = location.state?.restoreSession === true || Boolean(sessionStorage.getItem('viewing_report_sim_id'));
         const reportSimId = location.state?.simId || sessionStorage.getItem('viewing_report_sim_id');
@@ -1714,7 +1727,27 @@ const NegotiationArena = () => {
             {Object.keys(groupedMessages).length === 0 ? (
               <div className="arena-transcript-empty">
                 <Bot size={32} />
-                <p>Starting simulation and connecting to AI agents...</p>
+                <p>
+                  {!isBackendReady &&
+                  (backendHealth.status === SERVICE_STATUS.WAKING ||
+                    aiHealth.status === SERVICE_STATUS.WAKING)
+                    ? 'Waking up Backend & AI Reasoning services on Render... your negotiation will begin automatically.'
+                    : !isBackendReady && backendHealth.status === SERVICE_STATUS.UNAVAILABLE
+                    ? 'Backend service did not respond in time. You can retry or continue with offline simulation mode.'
+                    : 'Starting simulation and connecting to AI agents...'}
+                </p>
+                {(backendHealth.status === SERVICE_STATUS.UNAVAILABLE ||
+                  aiHealth.status === SERVICE_STATUS.UNAVAILABLE) && (
+                  <button
+                    type="button"
+                    className="btn-arena-restart"
+                    style={{ marginTop: '10px' }}
+                    onClick={() => retryAll()}
+                  >
+                    <RotateCcw size={14} />
+                    <span>Retry Service Connection</span>
+                  </button>
+                )}
               </div>
             ) : (
               Object.entries(groupedMessages).map(([roundNum, msgs]) => (

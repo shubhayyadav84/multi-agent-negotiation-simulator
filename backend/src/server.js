@@ -219,6 +219,7 @@ app.get(['/', '/health'], (req, res) => {
 
 // Health check endpoint
 app.get('/api/health', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.json({
     status: 'ONLINE',
     service: 'Multi-Agent Negotiation Backend (Express)',

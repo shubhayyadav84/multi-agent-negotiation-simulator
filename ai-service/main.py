@@ -5,7 +5,7 @@ import asyncio
 import math
 import random
 from typing import List, Optional, Dict, Any
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
@@ -129,7 +129,8 @@ def root():
     }
 
 @app.get("/health")
-def health_check():
+def health_check(response: Response):
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, proxy-revalidate"
     return {
         "status": "ONLINE",
         "service": "Multi-Agent Negotiation AI Service (FastAPI)",

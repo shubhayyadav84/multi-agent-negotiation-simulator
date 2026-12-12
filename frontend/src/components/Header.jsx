@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { Menu, X, ArrowLeft } from 'lucide-react';
 import { useSettings } from '../context/SettingsContext';
 import { useAuth } from '../context/AuthContext';
+import ServiceStatusIndicator from './ServiceStatusIndicator';
 
 const Header = ({ isMobileNavOpen, onToggleMobileNav }) => {
   const location = useLocation();
@@ -110,6 +111,10 @@ const Header = ({ isMobileNavOpen, onToggleMobileNav }) => {
       <div className="header-title-group">
         <h1 className="header-page-title">{title}</h1>
         <p className="header-subtitle">{subtitle}</p>
+      </div>
+
+      <div className="header-actions">
+        <ServiceStatusIndicator variant="header" />
       </div>
     </header>
   );

@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useScenario } from '../context/ScenarioContext';
+import { useServiceHealth, SERVICE_STATUS } from '../context/ServiceHealthContext';
 import {
   fetchStrategies,
   fetchUserBookmarks,
@@ -139,6 +140,8 @@ function renderInlineStyles(text) {
 export default function StrategyLibrary() {
   const { currentUser } = useAuth();
   const { selectedScenarioId } = useScenario();
+  const { backend: backendHealth, isBackendReady, retryBackend } = useServiceHealth();
+  const prevBackendReadyRef = useRef(isBackendReady);
 
   // State
   const [strategies, setStrategies] = useState([]);
@@ -201,6 +204,29 @@ export default function StrategyLibrary() {
       isMounted = false;
     };
   }, [currentUser]);
+
+  // Auto-reload strategies & bookmarks when Backend API transitions from waking -> connected
+  useEffect(() => {
+    const wasReady = prevBackendReadyRef.current;
+    prevBackendReadyRef.current = isBackendReady;
+    if (!wasReady && isBackendReady) {
+      let active = true;
+      Promise.all([
+        fetchStrategies(),
+        fetchUserBookmarks(currentUser?.uid || 'guest'),
+      ])
+        .then(([stratData, bmData]) => {
+          if (active) {
+            if (Array.isArray(stratData) && stratData.length > 0) setStrategies(stratData);
+            if (Array.isArray(bmData)) setBookmarks(new Set(bmData));
+          }
+        })
+        .catch(() => {});
+      return () => {
+        active = false;
+      };
+    }
+  }, [isBackendReady, currentUser?.uid]);
 
   // Scroll to bottom of chat when new messages arrive
   useEffect(() => {
@@ -865,6 +891,29 @@ export default function StrategyLibrary() {
 
         {/* Messages Stream */}
         <div className="chat-messages-container">
+          {!isBackendReady && (
+            <div
+              className="chat-error-banner"
+              style={{
+                background: backendHealth.status === SERVICE_STATUS.UNAVAILABLE ? undefined : 'rgba(245, 158, 11, 0.1)',
+                borderColor: backendHealth.status === SERVICE_STATUS.UNAVAILABLE ? undefined : 'rgba(245, 158, 11, 0.3)',
+                color: backendHealth.status === SERVICE_STATUS.UNAVAILABLE ? undefined : '#b45309',
+                marginBottom: '10px',
+              }}
+            >
+              <AlertCircle size={15} />
+              <span>
+                {backendHealth.status === SERVICE_STATUS.UNAVAILABLE
+                  ? 'Backend API is unavailable. Retry connection before chatting with Gemini Tutor.'
+                  : 'Waking up Backend API for Gemini Tutor... answers will be ready shortly.'}
+              </span>
+              {backendHealth.status === SERVICE_STATUS.UNAVAILABLE && (
+                <button type="button" className="retry-btn" onClick={() => retryBackend()}>
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
           {chatMessages.length === 0 ? (
             <div className="chat-welcome-state">
               <div className="welcome-icon-ring">

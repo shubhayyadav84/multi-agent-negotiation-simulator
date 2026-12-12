@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
+import { useServiceHealth } from '../context/ServiceHealthContext';
 import { listSimulations } from '../services/simulationApi';
 import { AnalyticsPanels } from '../components/AnalyticsPanels';
 import { personalityWinRates } from '../utils/analyticsMetrics';
@@ -273,6 +274,8 @@ export function getStoredPracticeSessions() {
 export default function NegotiationAnalytics() {
   const navigate = useNavigate();
   const { currentUser } = useAuth();
+  const { isBackendReady } = useServiceHealth();
+  const prevBackendReadyRef = useRef(isBackendReady);
   const { t } = useSettings();
 
   // Mode Toggle state: 'SIMULATION' | 'PRACTICE'
@@ -412,6 +415,15 @@ export default function NegotiationAnalytics() {
     fetchSimulations();
     reloadPracticeSessions();
   }, [currentUser?.email, currentUser?.uid]);
+
+  // Auto-refresh analytics without page reload once Backend API wakes up
+  useEffect(() => {
+    const wasReady = prevBackendReadyRef.current;
+    prevBackendReadyRef.current = isBackendReady;
+    if (!wasReady && isBackendReady) {
+      fetchSimulations();
+    }
+  }, [isBackendReady]);
 
   // Derive available years dynamically from both system clock and user simulation records
   const availableYears = useMemo(() => {

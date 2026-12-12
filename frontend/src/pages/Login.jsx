@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { useAuth, formatAuthError } from '../context/AuthContext';
 import { validatePassword, validateEmail } from '../utils/passwordValidation';
+import ServiceStatusIndicator from '../components/ServiceStatusIndicator';
 import './Login.css';
 
 const Login = () => {
@@ -155,6 +156,7 @@ const Login = () => {
 
   return (
     <div className="auth-page-container">
+      <ServiceStatusIndicator variant="floating" />
       {/* Background ambient decorative network graphics */}
       <div className="auth-bg-decorations" aria-hidden="true">
         <div className="auth-glow-circle circle-1" />

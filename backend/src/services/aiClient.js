@@ -3,7 +3,9 @@
  * Handles communication between Express Backend and Python/FastAPI Gemini Service
  */
 
-const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
+const rawAiUrl = process.env.AI_SERVICE_URL || 'http://localhost:8000';
+const AI_SERVICE_URL = /^https?:\/\//i.test(rawAiUrl) ? rawAiUrl.replace(/\/+$/, '') : 'http://localhost:8000';
+const INTERNAL_API_SECRET = process.env.INTERNAL_API_SECRET || '';
 
 /**
  * Request next negotiation move from the AI Service (or fallback simulator)
@@ -22,9 +24,14 @@ async function getAgentNegotiationMove({
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 2000); // 2s timeout — fallback to deterministic engine if AI is slow
 
+    const headers = { 'Content-Type': 'application/json' };
+    if (INTERNAL_API_SECRET) {
+      headers['X-Internal-Service-Key'] = INTERNAL_API_SECRET;
+    }
+
     const res = await fetch(`${AI_SERVICE_URL}/api/agent/respond`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         scenario,
         agent,

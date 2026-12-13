@@ -26,14 +26,19 @@ async function verifyFirebaseToken(req, res, next) {
   }
 
   // If Firebase Admin is not configured:
-  // Allow graceful fallback while logging a warning rather than crashing requests
+  // Fail closed in production; allow dev/test fallback only when explicitly non-production.
   if (!isFirebaseAdminConfigured()) {
-    console.warn('⚠️ [Auth Middleware] Firebase Admin is not configured on server. Falling back gracefully.');
-    const fallbackUid = req.headers['x-user-id'] || req.body?.userId || req.query?.userId || 'dev_user_1';
-    const fallbackEmail = req.headers['x-user-email'] || req.body?.userEmail || req.query?.userEmail || 'developer@negotiator.local';
+    if (process.env.NODE_ENV === 'production') {
+      return res.status(503).json({
+        success: false,
+        error: 'Authentication service is unavailable.',
+        code: 'AUTH_SERVICE_UNAVAILABLE',
+      });
+    }
+    console.warn('⚠️ [Auth Middleware] Firebase Admin is not configured on server. Using local dev fallback.');
     req.user = {
-      uid: fallbackUid,
-      email: fallbackEmail,
+      uid: 'dev_user_1',
+      email: 'developer@negotiator.local',
       isFallback: true,
     };
     return next();
@@ -85,7 +90,6 @@ async function verifyFirebaseToken(req, res, next) {
       success: false,
       error: 'Invalid authentication token.',
       code: 'AUTH_TOKEN_INVALID',
-      details: err.message,
     });
   }
 }
@@ -102,11 +106,9 @@ async function optionalFirebaseToken(req, res, next) {
     return next();
   }
 
-  // If Firebase Admin is not configured, proceed as unauthenticated
+  // If Firebase Admin is not configured, proceed as unauthenticated (never trust spoofed headers)
   if (!isFirebaseAdminConfigured()) {
-    const fallbackUid = req.headers['x-user-id'] || req.body?.userId || req.query?.userId || null;
-    const fallbackEmail = req.headers['x-user-email'] || req.body?.userEmail || req.query?.userEmail || null;
-    req.user = fallbackUid ? { uid: fallbackUid, email: fallbackEmail } : null;
+    req.user = null;
     return next();
   }
 
@@ -124,7 +126,12 @@ async function optionalFirebaseToken(req, res, next) {
   }
 
   try {
-    const decodedToken = await admin.auth().verifyIdToken(token, false);
+    const auth = getAdminAuth();
+    if (!auth) {
+      req.user = null;
+      return next();
+    }
+    const decodedToken = await auth.verifyIdToken(token, true);
     req.user = {
       uid: decodedToken.uid,
       email: decodedToken.email || null,

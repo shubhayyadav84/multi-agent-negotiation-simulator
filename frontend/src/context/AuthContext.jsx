@@ -117,8 +117,26 @@ export const AuthProvider = ({ children }) => {
     return sendPasswordResetEmail(auth, email.trim());
   };
 
+  const clearClientSessionStorage = () => {
+    try {
+      sessionStorage.removeItem('active_arena_sim_id');
+      sessionStorage.removeItem('viewing_report_sim_id');
+      localStorage.removeItem('negotiator_recent_strategies');
+      localStorage.removeItem('negotiator_practice_sessions');
+      for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+        const key = localStorage.key(i);
+        if (key && key.startsWith('negotiator_bookmarks_')) {
+          localStorage.removeItem(key);
+        }
+      }
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
+  };
+
   // Secure Sign Out
   const logout = async () => {
+    clearClientSessionStorage();
     if (!auth) {
       setCurrentUser(null);
       return;
@@ -145,6 +163,7 @@ export const AuthProvider = ({ children }) => {
   const deleteUserAccount = async () => {
     if (auth && auth.currentUser) {
       await deleteUser(auth.currentUser);
+      clearClientSessionStorage();
       setCurrentUser(null);
     }
   };

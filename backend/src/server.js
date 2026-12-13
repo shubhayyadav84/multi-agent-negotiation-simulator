@@ -4,25 +4,71 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const { initDbConnection, db } = require('./db/db');
+const { createRateLimiter } = require('./middleware/rateLimiter');
 const simulationRoutes = require('./routes/simulationRoutes');
 const strategyRoutes = require('./routes/strategyRoutes');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+const IS_PROD = process.env.NODE_ENV === 'production';
 
-// Middleware
+// Trusted CORS Origins Allowlist
+const DEFAULT_TRUSTED_ORIGINS = [
+  'https://multi-agent-negotiation-simulator-sepia.vercel.app',
+];
+const envOrigins = (process.env.ALLOWED_ORIGINS || process.env.FRONTEND_URL || '')
+  .split(',')
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+const trustedOrigins = new Set([...DEFAULT_TRUSTED_ORIGINS, ...envOrigins]);
+
+function isAllowedOrigin(origin) {
+  if (!origin) return true; // Non-browser / server-to-server / curl
+  const normalized = origin.replace(/\/+$/, '');
+  if (trustedOrigins.has(normalized)) return true;
+  if (!IS_PROD && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(normalized)) {
+    return true;
+  }
+  return false;
+}
+
+// Security Headers Middleware
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), geolocation=()');
+  if (IS_PROD) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+});
+
+// Strict CORS Policy
 app.use(cors({
   origin: (origin, callback) => {
-    // Allow server-to-server, curl, localhost, or any deployed vercel frontend
-    if (!origin || origin.endsWith('.vercel.app') || origin.includes('localhost') || origin.includes('127.0.0.1')) {
+    if (isAllowedOrigin(origin)) {
       return callback(null, true);
     }
-    return callback(null, true); // Permissive for smooth cloud demo
+    return callback(new Error('Origin not allowed by CORS policy'));
   },
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  credentials: true,
+  allowedHeaders: ['Content-Type', 'Authorization'],
+  credentials: false,
 }));
-app.use(express.json());
+app.use(express.json({ limit: '100kb' }));
+
+// Global API rate limiter (excludes /api/health wake-up checks)
+const apiRateLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 120,
+  message: 'Too many API requests. Please retry shortly.',
+});
+app.use('/api', (req, res, next) => {
+  if (req.path === '/health') return next();
+  return apiRateLimiter(req, res, next);
+});
 
 // Request logging in development
 app.use((req, res, next) => {
@@ -40,7 +86,7 @@ app.get(['/', '/health'], (req, res) => {
     message: 'Multi-Agent Negotiation Simulator Backend is live and operational.',
     timestamp: new Date().toISOString(),
     neon_database: db.isNeonConnected() ? 'CONNECTED' : 'IN_MEMORY_FALLBACK',
-    ai_service_url: process.env.AI_SERVICE_URL || 'https://negotiator-ai-service.onrender.com/',
+    ai_service_configured: Boolean(process.env.AI_SERVICE_URL),
     frontend_url: 'https://multi-agent-negotiation-simulator-sepia.vercel.app/',
     endpoints: {
       health: '/api/health',
@@ -224,8 +270,8 @@ app.get('/api/health', (req, res) => {
     status: 'ONLINE',
     service: 'Multi-Agent Negotiation Backend (Express)',
     timestamp: new Date().toISOString(),
-    neon_database: db.isNeonConnected() ? 'CONNECTED' : 'IN_MEMORY_FALLBACK (Awaiting DATABASE_URL in .env)',
-    ai_service_url: process.env.AI_SERVICE_URL || 'http://localhost:8000',
+    neon_database: db.isNeonConnected() ? 'CONNECTED' : 'IN_MEMORY_FALLBACK',
+    ai_service_configured: Boolean(process.env.AI_SERVICE_URL),
   });
 });
 
@@ -238,10 +284,13 @@ app.use('/api/strategy-library', strategyRoutes);
 
 // Error handling middleware
 app.use((err, req, res, next) => {
-  console.error('Unhandled Server Error:', err);
-  res.status(500).json({
+  console.error('Unhandled Server Error:', err.message);
+  if (err && err.message === 'Origin not allowed by CORS policy') {
+    return res.status(403).json({ success: false, error: 'Cross-origin request blocked.' });
+  }
+  return res.status(500).json({
     success: false,
-    error: err.message || 'Internal Server Error',
+    error: IS_PROD ? 'Internal Server Error' : (err.message || 'Internal Server Error'),
   });
 });
 

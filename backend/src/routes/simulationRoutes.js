@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
-const { optionalFirebaseToken } = require('../middleware/authMiddleware');
+const { verifyFirebaseToken } = require('../middleware/authMiddleware');
+const { createRateLimiter } = require('../middleware/rateLimiter');
 const {
   startSimulation,
   getSimulationState,
@@ -17,19 +18,27 @@ const {
   handleDeadlockResolutionAction,
 } = require('../controllers/simulationController');
 
-// All simulation routes support optional Firebase ID token (populates req.user when logged in, allows guest testing)
-router.post('/start', optionalFirebaseToken, startSimulation);
-router.get('/', optionalFirebaseToken, listSimulations);
-router.get('/:id/recommendations', optionalFirebaseToken, getSimulationRecommendations);
-router.get('/:id/summary', optionalFirebaseToken, getSimulationSummary);
-router.get('/:id', optionalFirebaseToken, getSimulationState);
-router.get('/:id/export', optionalFirebaseToken, exportSimulation);
-router.post('/:id/step', optionalFirebaseToken, advanceSimulationStep);
-router.post('/:id/deadlock/action', optionalFirebaseToken, handleDeadlockResolutionAction);
-router.post('/:id/run', optionalFirebaseToken, runFullSimulation);
-router.post('/:id/pause', optionalFirebaseToken, pauseSimulation);
-router.post('/:id/resume', optionalFirebaseToken, resumeSimulation);
-router.post('/:id/end', optionalFirebaseToken, endSimulation);
-router.post('/:id/restart', optionalFirebaseToken, restartSimulation);
+const simulationCreateLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 25,
+  message: 'Too many simulation start/run requests. Please wait a minute.',
+});
+
+// Enforce server-side Firebase authentication on all simulation endpoints
+router.use(verifyFirebaseToken);
+
+router.post('/start', simulationCreateLimiter, startSimulation);
+router.get('/', listSimulations);
+router.get('/:id/recommendations', getSimulationRecommendations);
+router.get('/:id/summary', getSimulationSummary);
+router.get('/:id', getSimulationState);
+router.get('/:id/export', exportSimulation);
+router.post('/:id/step', advanceSimulationStep);
+router.post('/:id/deadlock/action', handleDeadlockResolutionAction);
+router.post('/:id/run', simulationCreateLimiter, runFullSimulation);
+router.post('/:id/pause', pauseSimulation);
+router.post('/:id/resume', resumeSimulation);
+router.post('/:id/end', endSimulation);
+router.post('/:id/restart', restartSimulation);
 
 module.exports = router;

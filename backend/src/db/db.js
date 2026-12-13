@@ -6,6 +6,30 @@ try {
 }
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
+
+const ALLOWED_SIMULATION_UPDATE_COLUMNS = new Set([
+  'scenario_id',
+  'scenario_title',
+  'status',
+  'current_round',
+  'max_rounds',
+  'current_gap',
+  'agreement_likelihood',
+  'scorecard',
+  'post_summary',
+  'deadlock_resolution',
+  'deadlock_reason',
+]);
+
+const ALLOWED_AGENT_UPDATE_COLUMNS = new Set([
+  'current_offer',
+  'stance',
+  'progress_percent',
+  'personality',
+  'target_value',
+  'reservation_value',
+]);
 
 const { SEED_STRATEGIES } = require('../data/seedStrategies');
 
@@ -93,7 +117,6 @@ const runMigrations = async () => {
       ALTER TABLE simulations ADD COLUMN IF NOT EXISTS deadlock_resolution JSONB;
       ALTER TABLE simulations ADD COLUMN IF NOT EXISTS deadlock_reason TEXT;
       CREATE INDEX IF NOT EXISTS idx_simulations_user_email ON simulations(user_email);
-      UPDATE simulations SET user_email = 'shubhayyadav84@gmail.com' WHERE user_email IS NULL;
     `);
 
     // Seed negotiation strategies if empty or updated
@@ -297,10 +320,13 @@ const db = {
       userId = options.userId || null;
     }
 
+    if (!userEmail && !userId) {
+      return [];
+    }
+
     if (isNeonConnected && pool) {
       try {
-        const query = userEmail
-          ? `
+        const query = `
             SELECT s.*, 
               COALESCE(
                 json_agg(
@@ -324,40 +350,13 @@ const db = {
               ) AS agreement
             FROM simulations s
             LEFT JOIN agents a ON a.simulation_id = s.id
-            WHERE LOWER(s.user_email) = LOWER($1) OR ($2::text IS NOT NULL AND s.user_id = $2)
+            WHERE ($1::text IS NOT NULL AND LOWER(s.user_email) = LOWER($1))
+               OR ($2::text IS NOT NULL AND s.user_id = $2)
             GROUP BY s.id
             ORDER BY s.created_at DESC
             LIMIT $3
-          `
-          : `
-            SELECT s.*, 
-              COALESCE(
-                json_agg(
-                  DISTINCT jsonb_build_object(
-                    'id', a.id,
-                    'name', a.name,
-                    'role', a.role,
-                    'personality', a.personality,
-                    'goal', a.goal,
-                    'target_value', a.target_value,
-                    'reservation_value', a.reservation_value,
-                    'current_offer', a.current_offer,
-                    'stance', a.stance,
-                    'progress_percent', a.progress_percent
-                  )
-                ) FILTER (WHERE a.id IS NOT NULL), '[]'
-              ) AS agents,
-              COALESCE(
-                (SELECT row_to_json(ag) FROM agreements ag WHERE ag.simulation_id = s.id LIMIT 1),
-                NULL
-              ) AS agreement
-            FROM simulations s
-            LEFT JOIN agents a ON a.simulation_id = s.id
-            GROUP BY s.id
-            ORDER BY s.created_at DESC
-            LIMIT $1
           `;
-        const params = userEmail ? [userEmail, userId || null, limit] : [limit];
+        const params = [userEmail || null, userId || null, limit];
         const res = await pool.query(query, params);
         return res.rows;
       } catch (err) {
@@ -367,9 +366,8 @@ const db = {
 
     return Array.from(inMemoryStore.simulations.values())
       .filter(sim => {
-        if (!userEmail) return true;
-        const matchEmail = sim.user_email && sim.user_email.toLowerCase() === userEmail.toLowerCase();
-        const matchId = userId && sim.user_id === userId;
+        const matchEmail = Boolean(userEmail && sim.user_email && sim.user_email.toLowerCase() === userEmail.toLowerCase());
+        const matchId = Boolean(userId && sim.user_id === userId);
         return matchEmail || matchId;
       })
       .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
@@ -385,13 +383,18 @@ const db = {
    * Update Simulation status/round/metrics
    */
   async updateSimulation(id, updates) {
-    const keys = Object.keys(updates);
-    if (keys.length === 0) return;
+    const safeEntries = Object.entries(updates || {}).filter(([k]) =>
+      ALLOWED_SIMULATION_UPDATE_COLUMNS.has(k)
+    );
+    if (safeEntries.length === 0) return;
+
+    const safeUpdates = Object.fromEntries(safeEntries);
+    const keys = safeEntries.map(([k]) => k);
 
     if (isNeonConnected && pool) {
       try {
         const setClauses = keys.map((k, i) => `${k} = $${i + 2}`).join(', ');
-        const values = [id, ...keys.map(k => updates[k])];
+        const values = [id, ...keys.map(k => safeUpdates[k])];
         await pool.query(
           `UPDATE simulations SET ${setClauses}, updated_at = CURRENT_TIMESTAMP WHERE id = $1`,
           values
@@ -405,7 +408,7 @@ const db = {
     if (current) {
       inMemoryStore.simulations.set(id, {
         ...current,
-        ...updates,
+        ...safeUpdates,
         updated_at: new Date(),
       });
     }
@@ -416,7 +419,7 @@ const db = {
    */
   async addMessage(msg) {
     const {
-      id = `msg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      id = `msg_${crypto.randomUUID()}`,
       simulation_id,
       round_number,
       sender_type = 'AGENT',
@@ -470,7 +473,7 @@ const db = {
    */
   async addOffer(offer) {
     const {
-      id = `off_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      id = `off_${crypto.randomUUID()}`,
       simulation_id,
       round_number,
       agent_role,
@@ -513,17 +516,22 @@ const db = {
    * Update Agent state
    */
   async updateAgent(simulationId, role, updates) {
+    const safeEntries = Object.entries(updates || {}).filter(([k]) =>
+      ALLOWED_AGENT_UPDATE_COLUMNS.has(k)
+    );
+    if (safeEntries.length === 0) return;
+
+    const safeUpdates = Object.fromEntries(safeEntries);
+    const keys = safeEntries.map(([k]) => k);
+
     if (isNeonConnected && pool) {
       try {
-        const keys = Object.keys(updates);
-        if (keys.length > 0) {
-          const setClauses = keys.map((k, i) => `${k} = $${i + 3}`).join(', ');
-          const values = [simulationId, role, ...keys.map(k => updates[k])];
-          await pool.query(
-            `UPDATE agents SET ${setClauses} WHERE simulation_id = $1 AND role = $2`,
-            values
-          );
-        }
+        const setClauses = keys.map((k, i) => `${k} = $${i + 3}`).join(', ');
+        const values = [simulationId, role, ...keys.map(k => safeUpdates[k])];
+        await pool.query(
+          `UPDATE agents SET ${setClauses} WHERE simulation_id = $1 AND role = $2`,
+          values
+        );
       } catch (err) {
         console.warn('[Neon DB] updateAgent error:', err.message);
       }
@@ -532,7 +540,7 @@ const db = {
     const list = inMemoryStore.agents.get(simulationId) || [];
     const idx = list.findIndex(a => a.role === role);
     if (idx !== -1) {
-      list[idx] = { ...list[idx], ...updates };
+      list[idx] = { ...list[idx], ...safeUpdates };
       inMemoryStore.agents.set(simulationId, list);
     }
   },
@@ -696,7 +704,7 @@ const db = {
    */
   async addBookmark(userId, userEmail, strategyId) {
     if (!userId || !strategyId) return false;
-    const bookmarkId = `bm_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
+    const bookmarkId = `bm_${crypto.randomUUID()}`;
 
     if (isNeonConnected && pool) {
       try {
@@ -746,7 +754,7 @@ const db = {
    * Create or get strategy chat conversation
    */
   async createStrategyConversation(userId, userEmail, title = 'Strategy Inquiry', strategyId = null) {
-    const id = `conv_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
+    const id = `conv_${crypto.randomUUID()}`;
     const convRecord = {
       id,
       user_id: userId || 'guest',
@@ -812,12 +820,16 @@ const db = {
         const params = userId ? [id, userId] : [id];
         const res = await pool.query(query, params);
         if (res.rows.length > 0) return res.rows[0];
+        return null;
       } catch (err) {
         console.warn('[Neon DB] getStrategyConversation error:', err.message);
       }
     }
 
-    return inMemoryStore.conversations.get(id) || null;
+    const conv = inMemoryStore.conversations.get(id) || null;
+    if (!conv) return null;
+    if (userId && conv.user_id !== userId) return null;
+    return conv;
   },
 
   /**
@@ -831,13 +843,16 @@ const db = {
           ? 'DELETE FROM strategy_chat_conversations WHERE id = $1 AND user_id = $2'
           : 'DELETE FROM strategy_chat_conversations WHERE id = $1';
         const params = userId ? [id, userId] : [id];
-        await pool.query(query, params);
-        return true;
+        const result = await pool.query(query, params);
+        return (result.rowCount || 0) > 0;
       } catch (err) {
         console.warn('[Neon DB] deleteStrategyConversation error:', err.message);
       }
     }
 
+    const existing = inMemoryStore.conversations.get(id);
+    if (!existing) return false;
+    if (userId && existing.user_id !== userId) return false;
     inMemoryStore.conversations.delete(id);
     inMemoryStore.chatMessages.delete(id);
     return true;
@@ -847,7 +862,7 @@ const db = {
    * Add message to conversation
    */
   async addStrategyChatMessage(conversationId, role, content, strategyId = null) {
-    const id = `msg_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
+    const id = `msg_${crypto.randomUUID()}`;
     const msg = {
       id,
       conversation_id: conversationId,

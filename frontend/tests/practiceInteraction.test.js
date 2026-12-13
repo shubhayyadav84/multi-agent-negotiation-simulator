@@ -189,3 +189,14 @@ test('8. getMessageOffer respects explicit agent offer_value over first string m
   };
   assert.strictEqual(getMessageOffer(mktMsg), 350000);
 });
+
+test('9. Security ReDoS guard rejects oversized inputs (>2000 chars)', () => {
+  const oversized = 'I accept the deal ₹150,000 ' + 'a'.repeat(2100);
+  assert.strictEqual(extractMonetaryOffer(oversized), null);
+  assert.deepStrictEqual(detectNegotiationIntent(oversized), {
+    isAccept: false,
+    isReject: false,
+    isConditionalCounter: false,
+  });
+  assert.strictEqual(extractProjectBudgetAllocations(oversized), null);
+});

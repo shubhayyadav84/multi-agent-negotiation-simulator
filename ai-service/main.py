@@ -1,13 +1,14 @@
 import os
+import hmac
 import json
 import logging
 import asyncio
 import math
 import random
 from typing import List, Optional, Dict, Any
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, HTTPException, Response, Request, Header
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from dotenv import load_dotenv
 from reasoning import build_reasoning_prompt, parse_reasoning_response
 from decision.config import get_scenario
@@ -26,14 +27,37 @@ app = FastAPI(
     version="1.0.0",
 )
 
-# Enable CORS for Express backend and React frontend
+# Enable CORS only for trusted frontend/dev origins
+_env = os.getenv("ENV", os.getenv("NODE_ENV", "development")).lower()
+_default_origins = ["https://multi-agent-negotiation-simulator-sepia.vercel.app"]
+if _env != "production":
+    _default_origins.extend([
+        "http://localhost:5173",
+        "http://localhost:3000",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:3000",
+    ])
+_env_origins = [
+    o.strip().rstrip("/")
+    for o in os.getenv("ALLOWED_ORIGINS", "").split(",")
+    if o.strip()
+]
+ALLOWED_ORIGINS = sorted(set(_default_origins + _env_origins))
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Internal-Service-Key"],
 )
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
@@ -93,10 +117,17 @@ class NegotiationTurnRequest(BaseModel):
     scenario: ScenarioContext
     agent: AgentProfile
     counterpart_agent: AgentProfile
-    round_number: int = 1
-    max_rounds: int = 10
-    current_offer: Optional[float] = None
-    conversation_history: Optional[List[Dict[str, Any]]] = []
+    round_number: int = Field(default=1, ge=1, le=30)
+    max_rounds: int = Field(default=10, ge=1, le=30)
+    current_offer: Optional[float] = Field(default=None, ge=0, le=100_000_000)
+    conversation_history: Optional[List[Dict[str, Any]]] = Field(default=[], max_length=20)
+
+    @field_validator("current_offer")
+    @classmethod
+    def check_finite_offer(cls, v):
+        if v is not None and not math.isfinite(v):
+            raise ValueError("current_offer must be finite")
+        return v
 
 
 class NegotiationTurnResponse(BaseModel):
@@ -142,10 +173,19 @@ def health_check(response: Response):
 
 
 @app.post("/api/agent/respond", response_model=NegotiationTurnResponse)
-async def generate_agent_response(request: NegotiationTurnRequest):
+async def generate_agent_response(
+    request: NegotiationTurnRequest,
+    x_internal_service_key: Optional[str] = Header(default=None, alias="X-Internal-Service-Key"),
+):
     """
     Generate an autonomous negotiation move using Gemini AI (with dynamic fallback).
     """
+    expected_internal_key = (os.getenv("INTERNAL_API_SECRET") or "").strip()
+    if expected_internal_key:
+        provided = (x_internal_service_key or "").strip()
+        if not provided or not hmac.compare_digest(provided, expected_internal_key):
+            raise HTTPException(status_code=401, detail="Unauthorized internal service request")
+
     logger.info(
         f"Processing turn for {request.agent.role} ({request.agent.personality}) in round {request.round_number}/{request.max_rounds}"
     )
@@ -211,6 +251,8 @@ async def call_gemini_model(req: NegotiationTurnRequest) -> Optional[Negotiation
 
     action = parsed["action"]
     proposed_offer = parsed.get("proposed_offer") or {}
+    if proposed_offer and not _is_valid_llm_offer(req, proposed_offer):
+        return None
 
     # Guardrail: If there are prior turns in history, downgrade OFFER to COUNTER_OFFER
     has_prior = bool(req.conversation_history and len(req.conversation_history) > 0) or (req.round_number > 1)
@@ -379,7 +421,24 @@ async def call_openai_model(req: NegotiationTurnRequest) -> Optional[Negotiation
         logger.warning(f"OpenAI returned text that could not be parsed: {text[:200]}")
         return None
 
+    proposed_offer = parsed.get("proposed_offer") or {}
+    if proposed_offer and not _is_valid_llm_offer(req, proposed_offer):
+        return None
+
     return _package_reasoning_turn_response(req, parsed)
+
+
+def _is_valid_llm_offer(req: NegotiationTurnRequest, proposed_offer: Dict[str, Any]) -> bool:
+    """Validate LLM-proposed offers against deterministic scenario hard bounds when applicable."""
+    try:
+        is_valid, errors = validate_proposed_offer(req.scenario.id, req.agent.id, proposed_offer)
+        if not is_valid:
+            logger.warning(f"LLM proposed offer violated hard bounds for {req.scenario.id}/{req.agent.id}: {errors}")
+            return False
+        return True
+    except (KeyError, ValueError):
+        # Custom scenarios or custom agent IDs not in deterministic registry
+        return True
 
 # ============================================================================
 # High-Fidelity Domain Concession Fallback Engine

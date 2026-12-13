@@ -11,10 +11,12 @@
  * Supports: ₹150,000, Rs. 1,50,000, 150000, 1.5 lakh, ₹2 LPA, $80,000, etc.
  * Avoids incorrectly identifying unrelated numbers (dates, years, round numbers, percentages).
  */
+const MAX_REGEX_INPUT_LEN = 2000;
+
 export function extractMonetaryOffer(text) {
   if (!text || typeof text !== 'string') return null;
   const str = text.trim();
-  if (!str) return null;
+  if (!str || str.length > MAX_REGEX_INPUT_LEN) return null;
 
   // Strip non-monetary contexts to prevent false positives:
   const cleaned = str
@@ -132,6 +134,9 @@ export function detectNegotiationIntent(text) {
     return { isAccept: false, isReject: false, isConditionalCounter: false };
   }
   const lower = text.toLowerCase().trim();
+  if (!lower || lower.length > MAX_REGEX_INPUT_LEN) {
+    return { isAccept: false, isReject: false, isConditionalCounter: false };
+  }
 
   // Conditional guards: e.g. "I cannot accept ₹150,000, but I can agree to ₹180,000"
   // Counterproposal and conditional guards:
@@ -193,7 +198,7 @@ export function detectNegotiationIntent(text) {
 export function extractProjectBudgetAllocations(text) {
   if (!text || typeof text !== 'string') return null;
   const str = text.trim();
-  if (!str) return null;
+  if (!str || str.length > MAX_REGEX_INPUT_LEN) return null;
 
   const parseTokenAmount = (token) => {
     if (!token) return null;

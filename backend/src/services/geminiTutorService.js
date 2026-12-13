@@ -66,7 +66,7 @@ Crucial: Directly answer the user's specific prompt in relation to this strategy
 
   for (const model of modelsToTry) {
     try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
       const payload = {
         contents,
         systemInstruction: { parts: [{ text: systemText }] },
@@ -82,7 +82,10 @@ Crucial: Directly answer the user's specific prompt in relation to this strategy
 
       const response = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
         body: JSON.stringify(payload),
         signal: controller.signal
       });

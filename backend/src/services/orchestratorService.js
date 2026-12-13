@@ -10,6 +10,7 @@
  * 6. Enforces stopping conditions: agreement acceptance, concession convergence, reservation walkaway, or max-round exhaustion.
  */
 
+const crypto = require('crypto');
 const { db } = require('../db/db');
 const {
   calculateResolutionScore,
@@ -1241,7 +1242,7 @@ class OrchestratorAgent {
    */
   async initializeSimulation({ scenarioId = 'vendor-pricing', customAgents = null, maxRounds = null, userEmail = null, userId = null }) {
     const preset = this.getScenarioPreset(scenarioId);
-    const simId = `sim_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const simId = `sim_${crypto.randomUUID()}`;
 
     const effectiveMaxRounds = maxRounds || preset.max_rounds || (scenarioId === 'job-offer' ? 8 : 12);
     const humanCount = Array.isArray(customAgents)
